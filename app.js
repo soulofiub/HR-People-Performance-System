@@ -21,10 +21,12 @@ const M={
 const names=["Dashboard",...Object.keys(M),"Reports","Backup"];
 let db={farms:{},current:""},page="Dashboard",edit=null,armed="";
 const say=t=>$("#msg").textContent=t;
-const KEY2="pp_v2";let key=null,account=null,queue=Promise.resolve();
-const b64=u=>{let s="";new Uint8Array(u).forEach(c=>s+=String.fromCharCode(c));return btoa(s)},unb=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
-async function derive(pass,salt){const m=await crypto.subtle.importKey("raw",new TextEncoder().encode(pass),"PBKDF2",false,["deriveKey"]);return crypto.subtle.deriveKey({name:"PBKDF2",salt,iterations:250000,hash:"SHA-256"},m,{name:"AES-GCM",length:256},false,["encrypt","decrypt"])}
-function save(){return queue=queue.then(async()=>{const iv=crypto.getRandomValues(new Uint8Array(12)),data=await crypto.subtle.encrypt({name:"AES-GCM",iv},key,new TextEncoder().encode(JSON.stringify(db)));localStorage.setItem(KEY2,JSON.stringify({users:account.users,iv:b64(iv),data:b64(data)}));localStorage.removeItem(KEY)}).catch(()=>say("Could not save. Export a backup before closing."))}
+let ref=null,rev=0,last="",queue=Promise.resolve(),stop=null;
+function save(){return queue=queue.then(async()=>{const json=JSON.stringify({farms:db.farms});if(json===last)return;
+ await firebase.firestore().runTransaction(async t=>{const s=await t.get(ref);if((s.exists?s.data().rev:0)!==rev)throw{code:"conflict"};t.set(ref,{rev:rev+1,json})});rev++;last=json})
+ .catch(async e=>{if(e.code!=="conflict")return say("Could not save. Check your internet connection and export a backup.");
+  apply(await ref.get({source:"server"}));render();say("Someone else saved first, so your last change was not saved. Please enter it again.")})}
+function apply(s){if(!s.exists)return;rev=s.data().rev;last=s.data().json;db.farms=JSON.parse(last).farms;if(!db.farms[db.current])db.current=Object.keys(db.farms)[0];if(!db.current)newFarm("My dairy farm")}
 function newFarm(name){const id=uid();db.farms[id]={name,data:{}};db.current=id;return db.farms[id]}
 const farm=()=>db.farms[db.current],rows=m=>farm().data[m]||(farm().data[m]=[]),emps=()=>rows("Employees");
 const fields=m=>M[m].split(";").map(s=>{const[k,l,t]=s.split(":");return{k,l,t:t.replace("?",""),opt:t.endsWith("?")}});
@@ -78,7 +80,7 @@ function render(){
  if(page==="Dashboard"||page==="Reports"){const m=metrics();
   if(page==="Dashboard")h+=dashboard(m);
   else h+=`<div class="bar"><button class="btn" data-act="report">Export CSV</button><button class="btn alt" data-act="print">Print</button></div><p>Rates cover the last 12 months.</p><div class="scroll"><table><tr><th>Indicator<th>Value<th>Formula</tr>${[...m.list,["DWES",fmt(m.dwes,"/100"),"Weighted score of five components"]].map(x=>`<tr><td>${x[0]}<td>${x[1]}<td>${x[2]}</tr>`).join("")}</table></div>`;
- }else if(page==="Backup")h+=`<p>Records stay in this browser on this device. Records are encrypted with your HR password and do not sync between devices. Exported backup files are NOT encrypted, so keep them private and never upload them to GitHub.</p><div class="bar"><button class="btn" data-act="export">Export this farm</button><button class="btn alt" data-act="all">Back up all farms</button><label>Import a backup<input type="file" id="file" accept=".json"></label></div><h2>Demonstration and removal</h2><div class="bar"><button class="btn alt" data-act="sample">Create sample farm</button><button class="btn alt" data-act="remove">${armed==="farm"?"Confirm: delete this farm":"Delete this farm"}</button></div>`;
+ }else if(page==="Backup")h+=`<p>Records are stored in your online database and appear on every device where you log in. Exported backup files are NOT encrypted, so keep them private and never upload them to GitHub.</p><div class="bar"><button class="btn" data-act="export">Export this farm</button><button class="btn alt" data-act="all">Back up all farms</button><label>Import a backup<input type="file" id="file" accept=".json"></label></div><h2>Demonstration and removal</h2><div class="bar"><button class="btn alt" data-act="sample">Create sample farm</button><button class="btn alt" data-act="remove">${armed==="farm"?"Confirm: delete this farm":"Delete this farm"}</button></div>`;
  else{const F=fields(page),R=rows(page),cur=R.find(r=>r.id===edit)||{};
   const input=f=>{const v=cur[f.k]??"",a=`name="${f.k}" ${f.opt?"":"required"}`;
    const opts=f.t==="e"?emps().map(e=>[e.id,e.name]):f.t==="r"?[1,2,3,4,5].map(n=>[n,n]):f.t.includes("|")?f.t.split("|").map(x=>[x,x]):null;
@@ -131,38 +133,26 @@ document.addEventListener("change",async e=>{
    if(!Array.isArray(list)||!list.every(ok))throw 0;
    list.forEach(f=>{const n=newFarm(f.name+" (imported)");n.data=f.data;n.sample=!!f.sample});save();say("Imported as new farms. Existing records were not changed.");render()}
   catch(x){say("This file is not a valid People & Performance backup.")}}});
-const gate=on=>{$("nav").inert=$("main").inert=on;$("#lock").hidden=!on};
-let stored=null;try{stored=JSON.parse(localStorage.getItem(KEY2))}catch(e){}
-gate(true);
-const rnd=n=>crypto.getRandomValues(new Uint8Array(n));
-const open_=async(k,o)=>new Uint8Array(await crypto.subtle.decrypt({name:"AES-GCM",iv:unb(o.iv)},k,unb(o.data)));
-async function makeUser(user,role,pass,raw){const salt=rnd(16),iv=rnd(12),data=await crypto.subtle.encrypt({name:"AES-GCM",iv},await derive(pass,salt),raw);return{user,role,salt:b64(salt),iv:b64(iv),data:b64(data)}}
-const dataKey=raw=>crypto.subtle.importKey("raw",raw,"AES-GCM",false,["encrypt","decrypt"]);
-const text=b=>JSON.parse(new TextDecoder().decode(b));
-// Checks a username and password; also upgrades the old single-account format.
-async function openVault(name,pass){
- if(!stored.users){if(name!==stored.user)throw 0;const d=text(await open_(await derive(pass,unb(stored.salt)),stored)),raw=rnd(32);return{raw,d,users:[await makeUser(name,"HR",pass,raw)],me:0}}
- const me=stored.users.findIndex(u=>u.user===name);if(me<0)throw 0;const u=stored.users[me],raw=await open_(await derive(pass,unb(u.salt)),u);
- return{raw,d:text(await open_(await dataKey(raw),stored)),users:[...stored.users],me}}
-let mode;
-function setMode(m){mode=m;const up=m==="up",need=up&&!!stored;
- $("#tin").setAttribute("aria-pressed",!up);$("#tup").setAttribute("aria-pressed",up);
- $("#ltitle").textContent=up?"Create your account":"Welcome back";$("#go").textContent=up?"Create account":"Log in";
- $("#confirm").hidden=$("#rolebox").hidden=!up;$("#approve").hidden=!need;$("#pass2").required=up;$("#auser").required=$("#apass").required=need;$("#lerr").textContent=""}
-$("#tin").onclick=()=>setMode("in");$("#tup").onclick=()=>setMode("up");setMode(stored?"in":"up");
-$("#login").addEventListener("submit",async e=>{e.preventDefault();const user=$("#user").value.trim(),pass=$("#pass").value,err=t=>$("#lerr").textContent=t;let v;
- if(mode==="in"&&!stored)return err("No account exists on this device yet. Choose Create account.");
- if(mode==="up"){if(!user||pass.length<8)return err("Enter a username and a password of at least 8 characters.");if(pass!==$("#pass2").value)return err("The passwords do not match.")}
+const gate=on=>{$("nav").inert=$("main").inert=on;$("#lock").hidden=!on};gate(true);
+const err=t=>$("#lerr").textContent=t;let mode,auth;
+function setMode(m){mode=m;const up=m==="up";$("#tin").setAttribute("aria-pressed",!up);$("#tup").setAttribute("aria-pressed",up);
+ $("#ltitle").textContent=up?"Create your account":"Welcome back";$("#go").textContent=up?"Create account":"Log in";$("#confirm").hidden=!up;$("#forgot").hidden=up;$("#pass2").required=up;err("")}
+$("#tin").onclick=()=>setMode("in");$("#tup").onclick=()=>setMode("up");setMode("in");
+const messages={"auth/email-already-in-use":"This email already has an account. Choose Log in.","auth/invalid-credential":"Email or password is incorrect.","auth/wrong-password":"Email or password is incorrect.","auth/invalid-email":"Enter a valid email address.","auth/weak-password":"Use a password of at least 8 characters.","auth/network-request-failed":"No internet connection.","auth/too-many-requests":"Too many attempts. Wait a few minutes.","permission-denied":"This email is not allowed to open the records."};
+const fail=e=>err(messages[e.code]||"Something went wrong ("+(e.code||e.message)+").");
+try{firebase.initializeApp(firebaseConfig);auth=firebase.auth();auth.setPersistence("none")}catch(e){err("Could not connect. Check your internet connection and reopen the app.")}
+$("#forgot").onclick=async()=>{const email=$("#user").value.trim();if(!email)return err("Type your email first.");try{await auth.sendPasswordResetEmail(email);err("Password reset link sent. Check your inbox and spam.")}catch(e){fail(e)}};
+$("#login").addEventListener("submit",async e=>{e.preventDefault();const email=$("#user").value.trim().toLowerCase(),pass=$("#pass").value;
+ if(mode==="up"){if(pass.length<8)return err("Use a password of at least 8 characters.");if(pass!==$("#pass2").value)return err("The passwords do not match.")}
  $("#go").disabled=true;err("");
  try{
-  if(mode==="in")v=await openVault(user,pass);
-  else{const role=$("#role").value;
-   if(stored){v=await openVault($("#auser").value.trim(),$("#apass").value);if(v.users.some(u=>u.user.toLowerCase()===user.toLowerCase())){$("#go").disabled=false;return err("That username is already taken.")}}
-   else{let d=db;try{d=JSON.parse(localStorage.getItem(KEY))||db}catch(x){}v={raw:rnd(32),d,users:[]}}
-   v.me=v.users.push(await makeUser(user,role,pass,v.raw))-1}
-  db=v.d;key=await dataKey(v.raw);account={users:v.users};
- }catch(x){$("#go").disabled=false;return err(mode==="up"&&stored?"The approving username or password is incorrect.":"Username or password is incorrect.")}
- const me=v.users[v.me];$("#who").textContent=`${me.user} (${me.role})`;
- if(!farm())newFarm("My dairy farm");await save();$("#login").reset();$("#go").disabled=false;gate(false);render()});
-const logout=()=>queue.then(()=>location.reload());$("#out").onclick=logout;
-let idle;["click","keydown","pointermove","touchstart"].forEach(n=>addEventListener(n,()=>{clearTimeout(idle);if(key)idle=setTimeout(logout,900000)}));
+  if(mode==="up"){const c=await auth.createUserWithEmailAndPassword(email,pass);await c.user.sendEmailVerification();await auth.signOut();setMode("in");err("Verification link sent. Open it in your Gmail (check spam), then log in.")}
+  else{const{user}=await auth.signInWithEmailAndPassword(email,pass);
+   if(!user.emailVerified){await user.sendEmailVerification();await auth.signOut();err("Verify your email first. A new link has been sent.")}
+   else{ref=firebase.firestore().doc("workspaces/main");const s=await ref.get({source:"server"});apply(s);if(!farm())newFarm("My dairy farm");if(!s.exists)await save();
+    stop=ref.onSnapshot(n=>{if(n.metadata.hasPendingWrites||!n.exists||n.data().rev<=rev)return;apply(n);if(!document.activeElement.closest("#form"))render()},()=>say("Live updates stopped. Log in again."));
+    $("#who").textContent=user.email;$("#login").reset();gate(false);render()}}
+ }catch(x){fail(x)}
+ $("#go").disabled=false});
+const logout=()=>queue.then(async()=>{if(stop)stop();await auth.signOut();location.reload()});$("#out").onclick=logout;
+let idle;["click","keydown","pointermove","touchstart"].forEach(n=>addEventListener(n,()=>{clearTimeout(idle);if(ref)idle=setTimeout(logout,900000)}));

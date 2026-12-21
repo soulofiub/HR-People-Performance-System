@@ -1,0 +1,1 @@
+const firebaseConfig={apiKey:"AIzaSyARW_ashhA8hzGBWL3vUDY0-bNHG2ipumc",authDomain:"hr-people-performance-system.firebaseapp.com",projectId:"hr-people-performance-system",storageBucket:"hr-people-performance-system.firebasestorage.app",messagingSenderId:"636880961045",appId:"1:636880961045:web:96947c1b0e4970e265981c"};
