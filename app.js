@@ -24,7 +24,7 @@ const say=t=>$("#msg").textContent=t;
 const KEY2="pp_v2";let key=null,account=null,queue=Promise.resolve();
 const b64=u=>{let s="";new Uint8Array(u).forEach(c=>s+=String.fromCharCode(c));return btoa(s)},unb=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
 async function derive(pass,salt){const m=await crypto.subtle.importKey("raw",new TextEncoder().encode(pass),"PBKDF2",false,["deriveKey"]);return crypto.subtle.deriveKey({name:"PBKDF2",salt,iterations:250000,hash:"SHA-256"},m,{name:"AES-GCM",length:256},false,["encrypt","decrypt"])}
-function save(){return queue=queue.then(async()=>{const iv=crypto.getRandomValues(new Uint8Array(12)),data=await crypto.subtle.encrypt({name:"AES-GCM",iv},key,new TextEncoder().encode(JSON.stringify(db)));localStorage.setItem(KEY2,JSON.stringify({...account,iv:b64(iv),data:b64(data)}));localStorage.removeItem(KEY)}).catch(()=>say("Could not save. Export a backup before closing."))}
+function save(){return queue=queue.then(async()=>{const iv=crypto.getRandomValues(new Uint8Array(12)),data=await crypto.subtle.encrypt({name:"AES-GCM",iv},key,new TextEncoder().encode(JSON.stringify(db)));localStorage.setItem(KEY2,JSON.stringify({users:account.users,iv:b64(iv),data:b64(data)}));localStorage.removeItem(KEY)}).catch(()=>say("Could not save. Export a backup before closing."))}
 function newFarm(name){const id=uid();db.farms[id]={name,data:{}};db.current=id;return db.farms[id]}
 const farm=()=>db.farms[db.current],rows=m=>farm().data[m]||(farm().data[m]=[]),emps=()=>rows("Employees");
 const fields=m=>M[m].split(";").map(s=>{const[k,l,t]=s.split(":");return{k,l,t:t.replace("?",""),opt:t.endsWith("?")}});
@@ -65,13 +65,14 @@ function dashboard(m){
  const months={};rows("Attendance").filter(r=>r.status!=="Leave").forEach(r=>{const k=r.date.slice(0,7),x=months[k]||(months[k]=[0,0]);x[0]+={Present:1,Late:1,"Half day":.5,Absent:0}[r.status];x[1]++});
  const roles={};emps().filter(e=>e.status==="Active").forEach(e=>roles[e.role]=(roles[e.role]||0)+1);const most=Math.max(0,...Object.values(roles));
  const panel=(t,body)=>`<section class="panel"><h2>${t}</h2>${body||"<p>No records yet.</p>"}</section>`;
- return `<div class="grid"><section class="panel score"><h2>Workforce effectiveness score</h2><div class="churn"><i style="height:${m.dwes||0}%"></i><span>${m.dwes===null?"—":Math.round(m.dwes)}</span></div><p>Proposed, unvalidated indicator. Do not use it alone for decisions about any person.</p></section>`
+ const cards=ids=>ids.map(i=>`<div title="${esc(m.list[i][2])}"><dt>${m.list[i][0]}</dt><dd>${m.list[i][1]}</dd></div>`).join("");
+ return `<dl class="kpi">${cards([1,5,3,7])}</dl><div class="grid"><section class="panel score"><h2>Workforce effectiveness score</h2><div class="ring" style="--v:${m.dwes||0}"><span>${m.dwes===null?"—":Math.round(m.dwes)}</span></div><p>Proposed, unvalidated indicator. Do not use it alone for decisions about any person.</p></section>`
  +panel("Score components (out of 100)",m.parts.map((p,i)=>bar(`${names[i]} (${p[1]*100}%)`,p[0]||0,100,fmt(p[0]),weak&&weak[1]===i)).join("")+(weak?`<p class="note"><b>Lowest: ${names[weak[1]]}.</b> ${tips[weak[1]]}</p>`:""))+`</div>`
- +[["Workforce",[0,1,2,3,4]],["Attendance and output",[5,6,14]],["Cost",[7,8,10,11]],["People development",[9,12,13]]].map(([t,ids])=>`<h2>${t}</h2><dl>${ids.map(i=>`<div title="${esc(m.list[i][2])}"><dt>${m.list[i][0]}</dt><dd>${m.list[i][1]}</dd></div>`).join("")}</dl>`).join("")
+ +[["Workforce",[0,2,4]],["Attendance and output",[6,14]],["Cost",[8,10,11]],["People development",[9,12,13]]].map(([t,ids])=>`<h2>${t}</h2><dl>${cards(ids)}</dl>`).join("")
  +`<div class="grid">`+panel("Attendance by month",Object.keys(months).sort().slice(-6).map(k=>{const v=months[k][0]/months[k][1]*100;return bar(k,v,100,fmt(v,"%"))}).join(""))+panel("Active employees by role",Object.entries(roles).map(([r,n])=>bar(r,n,most,n)).join(""))+`</div>`;
 }
 function render(){
- $("#nav").innerHTML="<b>People &amp; Performance</b>"+names.map(n=>`<button data-page="${n}" ${n===page?'aria-current="page"':""}>${n}</button>`).join("");
+ $("#nav").innerHTML="<b>People &amp; Performance</b>"+names.map(n=>({Dashboard:"<small>Overview</small>",[names[1]]:"<small>Organisation</small>",Attendance:"<small>Daily work and pay</small>",Performance:"<small>Growth and safety</small>",Reports:"<small>Records</small>"}[n]||"")+`<button data-page="${n}" ${n===page?'aria-current="page"':""}>${n}</button>`).join("");
  $("#farm").innerHTML=Object.entries(db.farms).map(([i,f])=>`<option value="${esc(i)}" ${i===db.current?"selected":""}>${esc(f.name)}</option>`).join("");
  let h=`<h1>${page}</h1>`;if(farm().sample)h+='<p class="tag">SAMPLE DATA — NOT ACTUAL BUSINESS RECORDS</p>';
  if(page==="Dashboard"||page==="Reports"){const m=metrics();
@@ -133,13 +134,35 @@ document.addEventListener("change",async e=>{
 const gate=on=>{$("nav").inert=$("main").inert=on;$("#lock").hidden=!on};
 let stored=null;try{stored=JSON.parse(localStorage.getItem(KEY2))}catch(e){}
 gate(true);
-if(stored){$("#ltitle").textContent="HR sign in";$("#confirm").hidden=true;$("#pass2").required=false;$("#go").textContent="Sign in"}
-$("#login").addEventListener("submit",async e=>{e.preventDefault();const user=$("#user").value.trim(),pass=$("#pass").value,err=t=>$("#lerr").textContent=t;
- try{if(stored){if(user!==stored.user)throw 0;const k=await derive(pass,unb(stored.salt)),plain=await crypto.subtle.decrypt({name:"AES-GCM",iv:unb(stored.iv)},k,unb(stored.data));db=JSON.parse(new TextDecoder().decode(plain));key=k;account={user,salt:stored.salt}}
-  else{if(!user||pass.length<8)return err("Enter a username and a password of at least 8 characters.");if(pass!==$("#pass2").value)return err("The passwords do not match.");
-   const salt=crypto.getRandomValues(new Uint8Array(16));key=await derive(pass,salt);account={user,salt:b64(salt)};
-   try{db=JSON.parse(localStorage.getItem(KEY))||db}catch(x){}}
- }catch(x){return err("Username or password is incorrect.")}
- if(!farm())newFarm("My dairy farm");await save();$("#login").reset();err("");gate(false);render()});
+const rnd=n=>crypto.getRandomValues(new Uint8Array(n));
+const open_=async(k,o)=>new Uint8Array(await crypto.subtle.decrypt({name:"AES-GCM",iv:unb(o.iv)},k,unb(o.data)));
+async function makeUser(user,role,pass,raw){const salt=rnd(16),iv=rnd(12),data=await crypto.subtle.encrypt({name:"AES-GCM",iv},await derive(pass,salt),raw);return{user,role,salt:b64(salt),iv:b64(iv),data:b64(data)}}
+const dataKey=raw=>crypto.subtle.importKey("raw",raw,"AES-GCM",false,["encrypt","decrypt"]);
+const text=b=>JSON.parse(new TextDecoder().decode(b));
+// Checks a username and password; also upgrades the old single-account format.
+async function openVault(name,pass){
+ if(!stored.users){if(name!==stored.user)throw 0;const d=text(await open_(await derive(pass,unb(stored.salt)),stored)),raw=rnd(32);return{raw,d,users:[await makeUser(name,"HR",pass,raw)],me:0}}
+ const me=stored.users.findIndex(u=>u.user===name);if(me<0)throw 0;const u=stored.users[me],raw=await open_(await derive(pass,unb(u.salt)),u);
+ return{raw,d:text(await open_(await dataKey(raw),stored)),users:[...stored.users],me}}
+let mode;
+function setMode(m){mode=m;const up=m==="up",need=up&&!!stored;
+ $("#tin").setAttribute("aria-pressed",!up);$("#tup").setAttribute("aria-pressed",up);
+ $("#ltitle").textContent=up?"Create your account":"Welcome back";$("#go").textContent=up?"Create account":"Log in";
+ $("#confirm").hidden=$("#rolebox").hidden=!up;$("#approve").hidden=!need;$("#pass2").required=up;$("#auser").required=$("#apass").required=need;$("#lerr").textContent=""}
+$("#tin").onclick=()=>setMode("in");$("#tup").onclick=()=>setMode("up");setMode(stored?"in":"up");
+$("#login").addEventListener("submit",async e=>{e.preventDefault();const user=$("#user").value.trim(),pass=$("#pass").value,err=t=>$("#lerr").textContent=t;let v;
+ if(mode==="in"&&!stored)return err("No account exists on this device yet. Choose Create account.");
+ if(mode==="up"){if(!user||pass.length<8)return err("Enter a username and a password of at least 8 characters.");if(pass!==$("#pass2").value)return err("The passwords do not match.")}
+ $("#go").disabled=true;err("");
+ try{
+  if(mode==="in")v=await openVault(user,pass);
+  else{const role=$("#role").value;
+   if(stored){v=await openVault($("#auser").value.trim(),$("#apass").value);if(v.users.some(u=>u.user.toLowerCase()===user.toLowerCase())){$("#go").disabled=false;return err("That username is already taken.")}}
+   else{let d=db;try{d=JSON.parse(localStorage.getItem(KEY))||db}catch(x){}v={raw:rnd(32),d,users:[]}}
+   v.me=v.users.push(await makeUser(user,role,pass,v.raw))-1}
+  db=v.d;key=await dataKey(v.raw);account={users:v.users};
+ }catch(x){$("#go").disabled=false;return err(mode==="up"&&stored?"The approving username or password is incorrect.":"Username or password is incorrect.")}
+ const me=v.users[v.me];$("#who").textContent=`${me.user} (${me.role})`;
+ if(!farm())newFarm("My dairy farm");await save();$("#login").reset();$("#go").disabled=false;gate(false);render()});
 const logout=()=>queue.then(()=>location.reload());$("#out").onclick=logout;
 let idle;["click","keydown","pointermove","touchstart"].forEach(n=>addEventListener(n,()=>{clearTimeout(idle);if(key)idle=setTimeout(logout,900000)}));
