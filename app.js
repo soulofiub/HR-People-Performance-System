@@ -234,12 +234,13 @@ document.addEventListener("change",async e=>{
    if(!Array.isArray(list)||!list.every(ok))throw 0;
    list.forEach(f=>{const n=newFarm(f.name+" (imported)");n.data=f.data;n.sample=!!f.sample});save();say("Imported as new farms. Existing records were not changed.");render()}
   catch(x){say("This file is not a valid People & Performance backup.")}}});
+const OWNERS=["soulofiub@gmail.com","aashirrajpoot757@gmail.com"];
 const gate=on=>{$("nav").inert=$("main").inert=on;$("#lock").hidden=!on};gate(true);
 const err=t=>$("#lerr").textContent=t;let mode,auth;
 function setMode(m){mode=m;const up=m==="up";$("#tin").setAttribute("aria-pressed",!up);$("#tup").setAttribute("aria-pressed",up);
  $("#ltitle").textContent=up?"Create your account":"Welcome back";$("#go").textContent=up?"Create account":"Log in";$("#confirm").hidden=!up;$("#forgot").hidden=up;$("#pass2").required=up;err("")}
 $("#tin").onclick=()=>setMode("in");$("#tup").onclick=()=>setMode("up");setMode("in");
-const messages={"auth/email-already-in-use":"This email already has an account. Choose Log in.","auth/invalid-credential":"Email or password is incorrect.","auth/wrong-password":"Email or password is incorrect.","auth/invalid-email":"Enter a valid email address.","auth/weak-password":"Use a password of at least 8 characters.","auth/network-request-failed":"No internet connection.","auth/too-many-requests":"Too many attempts. Wait a few minutes.","permission-denied":"This email is not allowed to open the records."};
+const messages={"auth/email-already-in-use":"This email already has an account. Choose Log in.","auth/invalid-credential":"Email or password is incorrect.","auth/wrong-password":"Email or password is incorrect.","auth/invalid-email":"Enter a valid email address.","auth/weak-password":"Use a password of at least 8 characters.","auth/network-request-failed":"No internet connection.","auth/too-many-requests":"Too many attempts. Wait a few minutes.","permission-denied":"Access denied. Please verify your email and log in again."};
 const fail=e=>err(messages[e.code]||"Something went wrong ("+(e.code||e.message)+").");
 try{firebase.initializeApp(firebaseConfig);auth=firebase.auth();auth.setPersistence("none")}catch(e){err("Could not connect. Check your internet connection and reopen the app.")}
 $("#forgot").onclick=async()=>{const email=$("#user").value.trim();if(!email)return err("Type your email first.");try{await auth.sendPasswordResetEmail(email);err("Password reset link sent. Check your inbox and spam.")}catch(e){fail(e)}};
@@ -250,7 +251,7 @@ $("#login").addEventListener("submit",async e=>{e.preventDefault();const email=$
   if(mode==="up"){const c=await auth.createUserWithEmailAndPassword(email,pass);await c.user.sendEmailVerification();await auth.signOut();setMode("in");err("Verification link sent. Open it in your Gmail (check spam), then log in.")}
   else{const{user}=await auth.signInWithEmailAndPassword(email,pass);
    if(!user.emailVerified){await user.sendEmailVerification();await auth.signOut();err("Verify your email first. A new link has been sent.")}
-   else{ref=firebase.firestore().doc("workspaces/main");const s=await ref.get({source:"server"});apply(s);if(!farm())newFarm("My dairy farm");if(!s.exists)await save();
+   else{ref=firebase.firestore().doc("workspaces/"+(OWNERS.includes(user.email)?"main":user.uid));const s=await ref.get({source:"server"});apply(s);if(!farm())newFarm("My dairy farm");if(!s.exists)await save();
     stop=ref.onSnapshot(n=>{if(n.metadata.hasPendingWrites||!n.exists||n.data().rev<=rev)return;apply(n);if(!document.activeElement.closest("#form"))render()},()=>say("Live updates stopped. Log in again."));
     $("#who").textContent=user.email;$("#login").reset();gate(false);render()}}
  }catch(x){fail(x)}
