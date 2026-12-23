@@ -73,6 +73,27 @@ function dashboard(m){
  +[["Workforce",[0,2,4]],["Attendance and output",[6,14]],["Cost",[8,10,11]],["People development",[9,12,13]]].map(([t,ids])=>`<h2>${t}</h2><dl>${cards(ids)}</dl>`).join("")
  +`<div class="grid">`+panel("Attendance by month",Object.keys(months).sort().slice(-6).map(k=>{const v=months[k][0]/months[k][1]*100;return bar(k,v,100,fmt(v,"%"))}).join(""))+panel("Active employees by role",Object.entries(roles).map(([r,n])=>bar(r,n,most,n)).join(""))+`</div>`;
 }
+// Charts shown beside each section's table
+function sideCharts(m,R){
+ if(!R.length)return"";
+ const F=fields(m),out=[];
+ const chart=(title,pairs,text=v=>v.toLocaleString())=>{const max=Math.max(0,...pairs.map(p=>p[1]));if(pairs.length)out.push(`<section class="panel"><h2>${title}</h2>${pairs.map(([l,v])=>bar(l,v,max,text(v))).join("")}</section>`)};
+ const group=(key,val=()=>1)=>{const t=new Map;R.forEach(r=>{const k=key(r);if(k)t.set(k,(t.get(k)||0)+val(r))});return[...t]};
+ const top=p=>p.sort((a,b)=>b[1]-a[1]).slice(0,8),months=p=>p.sort((a,b)=>a[0].localeCompare(b[0])).slice(-12);
+ const date=F.find(f=>f.t==="d"&&!f.opt),perMonth=(val)=>months(group(r=>String(r[date.k]||"").slice(0,7),val));
+ F.filter(f=>f.t.includes("|")).forEach(f=>chart(`By ${f.l.toLowerCase()}`,f.t.split("|").map(x=>[x,R.filter(r=>r[f.k]===x).length])));
+ const ratings=F.filter(f=>f.t==="r");
+ if(ratings.length)chart("Average rating (out of 5)",ratings.map(f=>[f.l,Math.round(avg(R.map(r=>r[f.k]))*10)/10]));
+ if(m==="Departments and roles")chart("Workers required by role",top(group(r=>r.role,r=>+r.need)));
+ if(m==="Employees")chart("Employees by role",top(group(r=>r.role)));
+ if(m==="Payroll")chart("Net pay by month (PKR)",perMonth(r=>+r.basic+ +r.allow+r.hours*r.rate-r.deduct));
+ else if(m==="Benefits")chart("Value by benefit (PKR)",top(group(r=>r.benefit,r=>+r.value)));
+ else if(m==="Training")chart("People trained by topic",top(group(r=>r.topic)));
+ if(m==="Productivity")chart("Milk by month (litres)",perMonth(r=>+r.litres));
+ else if(m==="HR policies"){const now=iso(new Date()),soon=iso(new Date(Date.now()+90*864e5));chart("Policy review",[["Overdue",R.filter(r=>r.review<now).length],["Due in 90 days",R.filter(r=>r.review>=now&&r.review<=soon).length],["Later",R.filter(r=>r.review>soon).length]])}
+ else if(date&&!["Payroll","Employees","Business profile"].includes(m))chart("Records by month",perMonth());
+ return out.join("");
+}
 function render(){
  $("#nav").innerHTML="<b>People &amp; Performance</b>"+names.map(n=>({Dashboard:"<small>Overview</small>",[names[1]]:"<small>Organisation</small>",Attendance:"<small>Daily work and pay</small>",Performance:"<small>Growth and safety</small>",Reports:"<small>Records</small>"}[n]||"")+`<button data-page="${n}" ${n===page?'aria-current="page"':""}>${n}</button>`).join("");
  $("#farm").innerHTML=Object.entries(db.farms).map(([i,f])=>`<option value="${esc(i)}" ${i===db.current?"selected":""}>${esc(f.name)}</option>`).join("");
@@ -86,8 +107,10 @@ function render(){
    const opts=f.t==="e"?emps().map(e=>[e.id,e.name]):f.t==="r"?[1,2,3,4,5].map(n=>[n,n]):f.t.includes("|")?f.t.split("|").map(x=>[x,x]):null;
    return opts?`<select ${a}><option value="">Choose</option>${opts.map(([x,l])=>`<option value="${esc(x)}" ${String(x)===String(v)?"selected":""}>${esc(l)}</option>`).join("")}</select>`:`<input ${a} type="${{d:"date",n:"number",t:"text"}[f.t]}" ${f.t==="n"?'min="0" step="any"':""} value="${esc(v)}">`};
   h+=`<form id="form">${F.map(f=>`<label>${f.l}${input(f)}</label>`).join("")}<button class="btn">${edit?"Save changes":"Add record"}</button></form><div class="bar"><button class="btn alt" data-act="csv">Export CSV</button></div>`;
+  h+=`<div class="split"><div>`;
   h+=R.length?`<div class="scroll"><table><tr>${F.map(f=>`<th>${f.l}`).join("")}<th>Actions</tr>${R.map(r=>`<tr>${F.map(f=>`<td>${esc(show(f,r[f.k]))}`).join("")}<td><button class="btn alt" data-edit="${esc(r.id)}">Edit</button> <button class="btn alt" data-del="${esc(r.id)}">${armed===r.id?"Confirm delete":"Delete"}</button></tr>`).join("")}</table></div>`:"<p>No records yet. Fill in the form above to add the first one.</p>";
   if(page==="Payroll")h+="<p>Net pay = basic + allowances + (overtime hours × rate) − deductions.</p>"+R.map(r=>`<div>${esc(show({t:"e"},r.emp))}, ${esc(r.month.slice(0,7))}: PKR ${(+r.basic+ +r.allow+r.hours*r.rate-r.deduct).toLocaleString()}</div>`).join("");
+  h+=`</div><aside>${sideCharts(page,R)}</aside></div>`;
  }
  $("#view").innerHTML=h;
 }
