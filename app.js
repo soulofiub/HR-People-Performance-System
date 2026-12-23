@@ -94,19 +94,22 @@ function sideCharts(m,R){
  else if(date&&!["Payroll","Employees","Business profile"].includes(m))chart("Records by month",perMonth());
  return out.join("");
 }
+// Logo and title at the top of every printout and PDF
+function printHead(){const f=farm();document.querySelector("#printtitle").textContent=[f?.name,page,iso(new Date())].filter(Boolean).join(" | ")}
+window.addEventListener("beforeprint",printHead);
 function render(){
  $("#nav").innerHTML="<b>People &amp; Performance</b>"+names.map(n=>({Dashboard:"<small>Overview</small>",[names[1]]:"<small>Organisation</small>",Attendance:"<small>Daily work and pay</small>",Performance:"<small>Growth and safety</small>",Reports:"<small>Records</small>"}[n]||"")+`<button data-page="${n}" ${n===page?'aria-current="page"':""}>${n}</button>`).join("");
  $("#farm").innerHTML=Object.entries(db.farms).map(([i,f])=>`<option value="${esc(i)}" ${i===db.current?"selected":""}>${esc(f.name)}</option>`).join("");
  let h=`<h1>${page}</h1>`;if(farm().sample)h+='<p class="tag">SAMPLE DATA — NOT ACTUAL BUSINESS RECORDS</p>';
  if(page==="Dashboard"||page==="Reports"){const m=metrics();
-  if(page==="Dashboard")h+=dashboard(m);
-  else h+=`<div class="bar"><button class="btn" data-act="report">Export CSV</button><button class="btn alt" data-act="print">Print</button></div><p>Rates cover the last 12 months.</p><div class="scroll"><table><tr><th>Indicator<th>Value<th>Formula</tr>${[...m.list,["DWES",fmt(m.dwes,"/100"),"Weighted score of five components"]].map(x=>`<tr><td>${x[0]}<td>${x[1]}<td>${x[2]}</tr>`).join("")}</table></div>`;
+  if(page==="Dashboard")h+=`<div class="bar"><button class="btn" data-act="pdf">Export PDF</button><button class="btn alt" data-act="print">Print</button></div>`+dashboard(m);
+  else h+=`<div class="bar"><button class="btn" data-act="report">Export CSV</button><button class="btn" data-act="pdf">Export PDF</button><button class="btn alt" data-act="print">Print</button></div><p>Rates cover the last 12 months.</p><div class="scroll"><table><tr><th>Indicator<th>Value<th>Formula</tr>${[...m.list,["DWES",fmt(m.dwes,"/100"),"Weighted score of five components"]].map(x=>`<tr><td>${x[0]}<td>${x[1]}<td>${x[2]}</tr>`).join("")}</table></div>`;
  }else if(page==="Backup")h+=`<p>Records are stored in your online database and appear on every device where you log in. Exported backup files are NOT encrypted, so keep them private and never upload them to GitHub.</p><div class="bar"><button class="btn" data-act="export">Export this farm</button><button class="btn alt" data-act="all">Back up all farms</button><label>Import a backup<input type="file" id="file" accept=".json,.xlsx,.xls,.csv"></label></div><p>JSON backups are added as new farms. Excel and CSV rows are added to the farm selected above. In Excel, name each sheet after a section (for example Employees) and put the column titles in the first row. Write dates as YYYY-MM-DD or DD/MM/YYYY.</p><h2>Demonstration and removal</h2><div class="bar"><button class="btn alt" data-act="sample">Create sample farm</button><button class="btn alt" data-act="remove">${armed==="farm"?"Confirm: delete this farm":"Delete this farm"}</button></div>`;
  else{const F=fields(page),R=rows(page),cur=R.find(r=>r.id===edit)||{};
   const input=f=>{const v=cur[f.k]??"",a=`name="${f.k}" ${f.opt?"":"required"}`;
    const opts=f.t==="e"?emps().map(e=>[e.id,e.name]):f.t==="r"?[1,2,3,4,5].map(n=>[n,n]):f.t.includes("|")?f.t.split("|").map(x=>[x,x]):null;
    return opts?`<select ${a}><option value="">Choose</option>${opts.map(([x,l])=>`<option value="${esc(x)}" ${String(x)===String(v)?"selected":""}>${esc(l)}</option>`).join("")}</select>`:`<input ${a} type="${{d:"date",n:"number",t:"text"}[f.t]}" ${f.t==="n"?'min="0" step="any"':""} value="${esc(v)}">`};
-  h+=`<form id="form">${F.map(f=>`<label>${f.l}${input(f)}</label>`).join("")}<button class="btn">${edit?"Save changes":"Add record"}</button></form><div class="bar"><button class="btn alt" data-act="csv">Export CSV</button></div>`;
+  h+=`<form id="form">${F.map(f=>`<label>${f.l}${input(f)}</label>`).join("")}<button class="btn">${edit?"Save changes":"Add record"}</button></form><div class="bar"><button class="btn alt" data-act="csv">Export CSV</button><button class="btn" data-act="pdf">Export PDF</button><button class="btn alt" data-act="print">Print</button></div>`;
   h+=`<div class="split"><div>`;
   h+=R.length?`<div class="scroll"><table><tr>${F.map(f=>`<th>${f.l}`).join("")}<th>Actions</tr>${R.map(r=>`<tr>${F.map(f=>`<td>${esc(show(f,r[f.k]))}`).join("")}<td><button class="btn alt" data-edit="${esc(r.id)}">Edit</button> <button class="btn alt" data-del="${esc(r.id)}">${armed===r.id?"Confirm delete":"Delete"}</button></tr>`).join("")}</table></div>`:"<p>No records yet. Fill in the form above to add the first one.</p>";
   if(page==="Payroll")h+="<p>Net pay = basic + allowances + (overtime hours × rate) − deductions.</p>"+R.map(r=>`<div>${esc(show({t:"e"},r.emp))}, ${esc(r.month.slice(0,7))}: PKR ${(+r.basic+ +r.allow+r.hours*r.rate-r.deduct).toLocaleString()}</div>`).join("");
@@ -209,7 +212,10 @@ document.addEventListener("click",e=>{const b=e.target.closest("button");if(!b)r
   farm().data[page]=rows(page).filter(r=>r.id!==d.del);armed="";edit=null;save()}
  else if(d.act==="csv"){const F=fields(page);return csv(page,[F.map(f=>f.l),...rows(page).map(r=>F.map(f=>show(f,r[f.k])))])}
  else if(d.act==="report"){const m=metrics();return csv("HR report",[["Indicator","Value","Formula"],...m.list,["DWES",fmt(m.dwes),"Weighted"]])}
- else if(d.act==="print")return print();
+ else if(d.act==="print"){printHead();return print()}
+ else if(d.act==="pdf"){printHead();const name=page+" "+iso(new Date());
+  if(window.desktop)return window.desktop.pdf(name).then(ok=>ok&&say("PDF saved."),()=>say("Could not save the PDF. Close the file if it is open and try again."));
+  const old=document.title;document.title=name;print();document.title=old;return}
  else if(d.act==="export")return download("farm-backup.json",JSON.stringify({farms:[farm()]}));
  else if(d.act==="all")return download("all-farms-backup.json",JSON.stringify({farms:Object.values(db.farms)}));
  else if(d.act==="sample"){sample();save()}
