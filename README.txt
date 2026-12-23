@@ -11,5 +11,7 @@ Already have a site? Use a new repository, so your portfolio's index.html is not
 
 LOGIN
 Accounts are email and password (Firebase). Verify the email before first login.
-Allowed emails are listed in firestore.rules (paste into Firestore > Rules).
+Anyone can create an account and gets a separate private dashboard.
+The two owner emails share the main records (listed in app.js and firestore.rules).
+Paste firestore.rules into Firestore > Rules and Publish.
 Records sync online. Internet is required.
