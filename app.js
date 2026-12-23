@@ -80,7 +80,7 @@ function render(){
  if(page==="Dashboard"||page==="Reports"){const m=metrics();
   if(page==="Dashboard")h+=dashboard(m);
   else h+=`<div class="bar"><button class="btn" data-act="report">Export CSV</button><button class="btn alt" data-act="print">Print</button></div><p>Rates cover the last 12 months.</p><div class="scroll"><table><tr><th>Indicator<th>Value<th>Formula</tr>${[...m.list,["DWES",fmt(m.dwes,"/100"),"Weighted score of five components"]].map(x=>`<tr><td>${x[0]}<td>${x[1]}<td>${x[2]}</tr>`).join("")}</table></div>`;
- }else if(page==="Backup")h+=`<p>Records are stored in your online database and appear on every device where you log in. Exported backup files are NOT encrypted, so keep them private and never upload them to GitHub.</p><div class="bar"><button class="btn" data-act="export">Export this farm</button><button class="btn alt" data-act="all">Back up all farms</button><label>Import a backup<input type="file" id="file" accept=".json"></label></div><h2>Demonstration and removal</h2><div class="bar"><button class="btn alt" data-act="sample">Create sample farm</button><button class="btn alt" data-act="remove">${armed==="farm"?"Confirm: delete this farm":"Delete this farm"}</button></div>`;
+ }else if(page==="Backup")h+=`<p>Records are stored in your online database and appear on every device where you log in. Exported backup files are NOT encrypted, so keep them private and never upload them to GitHub.</p><div class="bar"><button class="btn" data-act="export">Export this farm</button><button class="btn alt" data-act="all">Back up all farms</button><label>Import a backup<input type="file" id="file" accept=".json,.xlsx,.xls,.csv"></label></div><p>JSON backups are added as new farms. Excel and CSV rows are added to the farm selected above. In Excel, name each sheet after a section (for example Employees) and put the column titles in the first row. Write dates as YYYY-MM-DD or DD/MM/YYYY.</p><h2>Demonstration and removal</h2><div class="bar"><button class="btn alt" data-act="sample">Create sample farm</button><button class="btn alt" data-act="remove">${armed==="farm"?"Confirm: delete this farm":"Delete this farm"}</button></div>`;
  else{const F=fields(page),R=rows(page),cur=R.find(r=>r.id===edit)||{};
   const input=f=>{const v=cur[f.k]??"",a=`name="${f.k}" ${f.opt?"":"required"}`;
    const opts=f.t==="e"?emps().map(e=>[e.id,e.name]):f.t==="r"?[1,2,3,4,5].map(n=>[n,n]):f.t.includes("|")?f.t.split("|").map(x=>[x,x]):null;
@@ -106,6 +106,77 @@ function sample(){const f=newFarm("Demo dairy (sample)");f.sample=true;const d=i
  f.data.Performance=[{id:uid(),emp:"s0",date:d,quality:4,output:3,team:4,safety:3,feedback:"Sample"}];
  f.data.Payroll=[{id:uid(),emp:"s0",month:d,basic:40000,allow:2000,hours:0,rate:0,deduct:0}];
  f.data["Satisfaction (anonymous)"]=[{id:uid(),date:d,job:4,pay:3,manage:4,conditions:3,stay:4}];}
+// Excel and CSV import: everything is checked first; nothing is added if any row is wrong
+const norm=v=>String(v??"").trim().toLowerCase();
+const pad=n=>String(n).padStart(2,"0");
+function toDate(v){
+ if(typeof v==="number"){const d=XLSX.SSF.parse_date_code(v);return d?`${d.y}-${pad(d.m)}-${pad(d.d)}`:null}
+ let m=String(v).trim().match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/),p=m&&[m[1],m[2],m[3]];
+ if(!p){m=String(v).trim().match(/^(\d{1,2})[\/-](\d{1,2})[\/-](\d{4})$/);p=m&&[m[3],m[2],m[1]]}
+ if(!p)return null;const s=`${p[0]}-${pad(p[1])}-${pad(p[2])}`,t=new Date(s);return !isNaN(t)&&iso(t)===s?s:null;
+}
+function readSheets(book,isCsv){
+ const found=[];
+ for(const sheet of book.SheetNames){
+  const [head,...body]=XLSX.utils.sheet_to_json(book.Sheets[sheet],{header:1,defval:"",raw:true,blankrows:true});
+  if(!head)continue;const titles=head.map(norm);
+  const col=f=>{const i=titles.indexOf(norm(f.l));return i<0?titles.indexOf(norm(f.k)):i};
+  const fits=m=>fields(m).every(f=>f.opt||col(f)>=0),score=m=>fields(m).filter(f=>col(f)>=0).length;
+  const module=isCsv?Object.keys(M).filter(fits).sort((a,b)=>score(b)-score(a))[0]:Object.keys(M).find(m=>norm(m)===norm(sheet));
+  if(!module)throw isCsv?"The column titles do not match any section.":`Sheet "${sheet}" is not a section name.`;
+  if(!fits(module))throw`Sheet "${sheet}" is missing column: ${fields(module).filter(f=>!f.opt&&col(f)<0).map(f=>f.l).join(", ")}.`;
+  const list=body.map((r,i)=>({r,line:i+2})).filter(x=>x.r.some(v=>String(v).trim()!==""));
+  found.push({module,col,list});
+ }
+ if(!found.length)throw"The file has no records.";
+ return found.sort((a,b)=>(b.module==="Employees")-(a.module==="Employees"));
+}
+function addRows(found,data){
+ let added=0,skipped=0;
+ for(const{module,col,list}of found){
+  const F=fields(module),R=data[module]||(data[module]=[]);
+  const same=(a,b)=>F.every(f=>String(a[f.k]??"")===String(b[f.k]??""));
+  const old=R.slice();
+  for(const{r,line}of list){
+   const bad=t=>{throw`${module}, row ${line}: ${t}`},o={};
+   for(const f of F){
+    let v=col(f)<0?"":r[col(f)];if(typeof v==="string")v=v.trim().replace(/^'(?=[=+\-@])/,"");
+    if(v===""){if(!f.opt)bad(f.l+" is empty.");o[f.k]="";continue}
+    if(f.t==="d"){v=toDate(v);if(!v)bad(f.l+" is not a valid date.")}
+    else if(f.t==="n"){v=String(v).replace(/,/g,"");if(!(Number.isFinite(+v)&&+v>=0))bad(f.l+" must be a number (0 or more).")}
+    else if(f.t==="r"){if(![1,2,3,4,5].includes(+v))bad(f.l+" must be 1 to 5.")}
+    else if(f.t==="e"){const E=data.Employees||[];let m=E.filter(e=>e.id===String(v));if(!m.length)m=E.filter(e=>norm(e.name)===norm(v));
+     if(!m.length)bad(`employee "${v}" was not found. Add the employee first.`);if(m.length>1)bad(`more than one employee is named "${v}".`);v=m[0].id}
+    else if(f.t.includes("|")){const c=f.t.split("|").find(x=>norm(x)===norm(v));if(!c)bad(f.l+" must be one of: "+f.t.split("|").join(", ")+".");v=c}
+    o[f.k]=String(v);
+   }
+   if(old.some(x=>same(x,o))){skipped++;continue}
+   if(o.status==="Left"&&!o.left)bad("add the leaving date.");
+   if(o.left&&o.left<o.joined)bad("leaving date is before joining date.");
+   if(o.to&&o.to<o.from)bad("leave end date is before its start.");
+   if(module==="Attendance"&&R.some(x=>x.emp===o.emp&&x.date===o.date))bad("attendance for this employee and date already exists.");
+   if(module==="Payroll"&&R.some(x=>x.emp===o.emp&&x.month.slice(0,7)===o.month.slice(0,7)))bad("payroll for this employee and month already exists.");
+   R.push({id:uid(),...o});added++;
+  }
+ }
+ return{added,skipped};
+}
+async function importSheet(input){
+ const file=input.files[0];
+ try{
+  if(!window.XLSX)throw"The Excel reader did not load. Check your internet connection and reopen the app.";
+  const isCsv=/\.csv$/i.test(file.name);
+  const book=isCsv?XLSX.read(await file.text(),{type:"string",raw:true}):XLSX.read(await file.arrayBuffer(),{type:"array"});
+  const target=farm(),data=JSON.parse(JSON.stringify(target.data)),{added,skipped}=addRows(readSheets(book,isCsv),data);
+  if(!added)say(`Nothing new to add. ${skipped} rows already exist.`);
+  else if(new TextEncoder().encode(JSON.stringify({farms:{...db.farms,x:{...target,data}}})).length>900000)throw"This file is too large for the online database.";
+  else if(confirm(`Add ${added} records to "${target.name}"?`)){
+   if(farm()!==target)throw"The records changed while you were confirming. Choose the file again.";
+   target.data=data;save();render();say(`Added ${added} records. Skipped ${skipped} that already exist.`);
+  }
+ }catch(x){say("Nothing was imported. "+(typeof x==="string"?x:"The file could not be read."))}
+ input.value="";
+}
 document.addEventListener("click",e=>{const b=e.target.closest("button");if(!b)return;const d=b.dataset;
  if(b.id==="add"){const n=$("#fname").value.trim();if(!n)return say("Enter a farm name.");newFarm(n);$("#fname").value="";edit=null;save()}
  else if(d.page){page=d.page;edit=null;armed=""}
@@ -128,7 +199,8 @@ document.addEventListener("submit",e=>{e.preventDefault();if(e.target.id!=="form
  const i=R.findIndex(r=>r.id===edit);if(i<0)R.push({id:uid(),...o});else R[i]={id:edit,...o};edit=null;save();say("Record saved.");render()});
 document.addEventListener("change",async e=>{
  if(e.target.id==="farm"){db.current=e.target.value;edit=null;armed="";save();say("");render()}
- if(e.target.id==="file"){try{const list=JSON.parse(await e.target.files[0].text()).farms;
+ if(e.target.id==="file"&&/\.(xlsx|xls|csv)$/i.test(e.target.files[0]?.name||"")){await importSheet(e.target)}
+ else if(e.target.id==="file"){try{const list=JSON.parse(await e.target.files[0].text()).farms;
    const ok=f=>f&&typeof f.name==="string"&&f.data&&Object.entries(f.data).every(([m,a])=>M[m]&&Array.isArray(a)&&a.every(r=>r&&typeof r.id==="string"&&fields(m).every(x=>x.opt||r[x.k]!==undefined)));
    if(!Array.isArray(list)||!list.every(ok))throw 0;
    list.forEach(f=>{const n=newFarm(f.name+" (imported)");n.data=f.data;n.sample=!!f.sample});save();say("Imported as new farms. Existing records were not changed.");render()}
